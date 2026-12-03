@@ -3256,6 +3256,7 @@ dependencies = [
  "rootcause",
  "rpassword",
  "serde",
+ "serde_json",
  "tokio",
  "tokio-rustls",
  "zip 9.5.1",

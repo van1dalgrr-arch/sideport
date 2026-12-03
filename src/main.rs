@@ -12,6 +12,7 @@ mod tls;
 mod usbmux;
 mod watch;
 mod keychain;
+mod progress;
 
 #[tokio::main()]
 async fn main() -> Result<()> {

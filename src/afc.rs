@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::progress::{ProgressEvent, ProgressSender};
 use crate::tls::Stream;
 
 const MAGIC: &[u8; 8] = b"CFA6LPAA";
@@ -158,7 +159,7 @@ impl Afc {
         Ok(read_u64(&payload))
     }
 
-    pub async fn upload(&mut self, local: &str, remote: &str) -> Result<()> {
+    pub async fn upload(&mut self, local: &str, remote: &str, progress: Option<ProgressSender>) -> Result<()> {
         let mut file = tokio::fs::File::open(local)
             .await
             .with_context(|| format!("cannot open {local}"))?;
@@ -166,6 +167,10 @@ impl Afc {
 
         let handle = self.open(remote).await?;
         let args = handle.to_le_bytes();
+
+        if let Some(tx) = &progress {
+            let _ = tx.send(ProgressEvent::Started { total_bytes: total });
+        }
 
         let mut chunk = vec![0u8; CHUNK_LEN];
         let mut sent: u64 = 0;
@@ -189,11 +194,21 @@ impl Afc {
                     .unwrap_or(0)
             };
             if percent != last_percent {
-                eprint!("\ruploading {percent}%");
+                if let Some(tx) = &progress {
+                    let _ = tx.send(ProgressEvent::Progress {
+                        bytes_done: sent,
+                        total_bytes: total,
+                        percent: percent as u8,
+                        message: format!("uploading {percent}%"),
+                    });
+                }
                 last_percent = percent;
             }
         }
-        eprintln!();
+
+        if let Some(tx) = &progress {
+            let _ = tx.send(ProgressEvent::Completed { message: "upload complete".to_string() });
+        }
 
         self.send(OP_FILE_CLOSE, &args, &[]).await?;
         self.expect_ok("close").await?;

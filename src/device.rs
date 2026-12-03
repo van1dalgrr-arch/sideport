@@ -240,7 +240,9 @@ struct InstallResponse {
     error_description: Option<String>,
 }
 
-async fn install_signed(device: &Device, path: &str) -> Result<()> {
+use crate::progress::{ProgressEvent, ProgressSender};
+
+async fn install_signed(device: &Device, path: &str, progress: Option<ProgressSender>) -> Result<()> {
     let name = std::path::Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -249,7 +251,7 @@ async fn install_signed(device: &Device, path: &str) -> Result<()> {
 
     let mut afc = Afc::new(open_stream(device, "com.apple.afc").await?);
     afc.make_dir("PublicStaging").await?;
-    afc.upload(path, &remote).await?;
+    afc.upload(path, &remote, progress.clone()).await?;
 
     let mut service = open_service(device, "com.apple.mobile.installation_proxy").await?;
 
@@ -263,11 +265,18 @@ async fn install_signed(device: &Device, path: &str) -> Result<()> {
 
     service.send(&request).await?;
 
+    if let Some(tx) = &progress {
+        let _ = tx.send(ProgressEvent::Started { total_bytes: 0 });
+    }
+
     loop {
         let payload = service.recv().await?;
         let response: InstallResponse = plist::from_bytes(&payload)?;
 
         if let Some(error) = response.error {
+            if let Some(tx) = &progress {
+                let _ = tx.send(ProgressEvent::Failed { error: error.clone() });
+            }
             anyhow::bail!(
                 "install failed: {error}: {}",
                 response.error_description.unwrap_or_default()
@@ -279,10 +288,20 @@ async fn install_signed(device: &Device, path: &str) -> Result<()> {
             break;
         }
 
-        println!("{}% {status}", response.percent_complete.unwrap_or(0));
+        let percent = response.percent_complete.unwrap_or(0) as u8;
+        if let Some(tx) = &progress {
+            let _ = tx.send(ProgressEvent::Progress {
+                bytes_done: 0,
+                total_bytes: 0,
+                percent,
+                message: status.clone(),
+            });
+        }
     }
 
-    println!("installed");
+    if let Some(tx) = progress {
+        let _ = tx.send(ProgressEvent::Completed { message: "installed".to_string() });
+    }
 
     Ok(())
 }
@@ -297,7 +316,14 @@ pub async fn install(path: &str) -> Result<()> {
         crate::sign::sign_ipa(path, &info.device_name, &device.properties.serial_number).await?;
     let path = signed.to_str().context("bad signed ipa path")?;
 
-    install_signed(&device, path).await
+    let (tx, mut rx) = crate::progress::progress_channel();
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            println!("{}", event.to_json().unwrap_or_default());
+        }
+    });
+
+    install_signed(&device, path, Some(tx)).await
 }
 
 pub async fn refresh(path: &str) -> Result<()> {
@@ -314,7 +340,14 @@ pub async fn refresh(path: &str) -> Result<()> {
 
     let _ = uninstall(&bundle_id).await;
 
-    install_signed(&device, path).await
+    let (tx, mut rx) = crate::progress::progress_channel();
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            println!("{}", event.to_json().unwrap_or_default());
+        }
+    });
+
+    install_signed(&device, path, Some(tx)).await
 }
 
 pub async fn list() -> Result<()> {
