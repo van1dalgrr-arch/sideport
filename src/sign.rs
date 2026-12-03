@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::{DeveloperSession, DevicesApi};
-use isideload::sideload::builder::MaxCertsBehavior;
 use isideload::sideload::SideloaderBuilder;
+use isideload::sideload::builder::MaxCertsBehavior;
 use isideload::sideload::sideloader::Sideloader;
 use isideload::util::callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox};
 use zip::write::SimpleFileOptions;
@@ -18,6 +18,8 @@ use isideload::auth::apple_account::AppleAccount;
 use isideload::auth::apple_account::{TwoFactorCallbackParams, TwoFactorCallbackResponse};
 use rootcause::Report;
 use rootcause::compat::IntoRootcause;
+
+use crate::keychain::{load_apple_id, save_apple_id};
 
 /// Prints `prompt` and reads one line from the terminal.
 ///
@@ -38,7 +40,8 @@ fn max_certs_prompt() -> MaxCertsCallbackBox {
     Box::new(|certs: Vec<DevelopmentCertificate>| {
         Box::pin(async move {
             if let Some(cert) = certs.into_iter().next()
-                && let Some(serial) = cert.serial_number {
+                && let Some(serial) = cert.serial_number
+            {
                 println!(
                     "Revoking old certificate {} ({}) to free a signing slot",
                     cert.name.as_deref().unwrap_or("?"),
@@ -67,11 +70,36 @@ async fn sign_in() -> Result<(AppleAccount, String)> {
         .login(&password, two_factor)
         .await?;
 
+    save_apple_id(&apple_id, &password)?;
+
     Ok((account, apple_id))
 }
 
+async fn try_keychain_login() -> Result<Option<(AppleAccount, String)>> {
+    let Some((apple_id, password)) = load_apple_id()? else {
+        return Ok(None);
+    };
+
+    let account = AppleAccount::builder(&apple_id)
+        .anisette_provider(RemoteV3AnisetteProvider::default()?)
+        .login(&password, two_factor)
+        .await
+        .ok();
+
+    Ok(account.map(|a| (a, apple_id)))
+}
+
 pub async fn login() -> Result<()> {
-    let (account, _) = sign_in().await?;
+    let (account, _) = match try_keychain_login().await? {
+        Some(acc) => {
+            println!("loaded credentials from keychain");
+            acc
+        }
+        None => {
+            println!("no saved credentials, please sign in");
+            sign_in().await?
+        }
+    };
 
     let (first, last) = account.get_name()?;
     println!("logged in as {first} {last}");
@@ -80,7 +108,16 @@ pub async fn login() -> Result<()> {
 }
 
 pub async fn sign_ipa(ipa: &str, device_name: &str, udid: &str) -> Result<PathBuf> {
-    let (mut account, apple_id) = sign_in().await?;
+    let (mut account, apple_id) = match try_keychain_login().await? {
+        Some(acc) => {
+            println!("loaded credentials from keychain");
+            acc
+        }
+        None => {
+            println!("no saved credentials, please sign in");
+            sign_in().await?
+        }
+    };
     let session = DeveloperSession::from_account(&mut account).await?;
 
     let mut sideloader: Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox> =
