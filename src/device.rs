@@ -11,6 +11,21 @@ const LOCKDOWN_PORT: u16 = 62078;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct ProfileListResponse {
+    profile_list: Vec<Profile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Profile {
+    profile_uuid: String,
+    profile_name: String,
+    #[serde(rename = "ProfileType")]
+    profile_type: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct BrowseResponse {
     status: String,
     #[serde(default)]
@@ -26,9 +41,22 @@ struct App {
     #[serde(rename = "CFBundleShortVersionString")]
     version: Option<String>,
 }
+
+pub async fn list_profiles(device: &Device) -> Result<Vec<Profile>> {
+    let mut service = open_service(device, "com.apple.managedconfiguration").await?;
+
+    let mut request = plist::Dictionary::new();
+    request.insert("Command".into(), "GetProfiles".into());
+
+    service.send(&request).await?;
+
+    let payload = service.recv().await?;
+    let response: ProfileListResponse = plist::from_bytes(&payload)?;
+
+    Ok(response.profile_list)
+}
 async fn list_apps(device: &Device) -> Result<Vec<App>> {
     let mut service = open_service(device, "com.apple.mobile.installation_proxy").await?;
-
     let attributes: Vec<plist::Value> = vec![
         "CFBundleIdentifier".into(),
         "CFBundleDisplayName".into(),
@@ -104,6 +132,46 @@ pub async fn uninstall(bundle_id: &str) -> Result<()> {
         }
     }
     println!("removed {bundle_id}");
+
+    Ok(())
+}
+
+pub async fn remove_profile(device: &Device, profile_uuid: &str) -> Result<()> {
+    let mut service = open_service(device, "com.apple.managedconfiguration").await?;
+
+    let mut request = plist::Dictionary::new();
+    request.insert("Command".into(), "RemoveProfile".into());
+    request.insert("ProfileUUID".into(), profile_uuid.into());
+
+    service.send(&request).await?;
+
+    let payload = service.recv().await?;
+    let response: InstallResponse = plist::from_bytes(&payload)?;
+
+    if let Some(error) = response.error {
+        anyhow::bail!("remove profile failed: {error}");
+    }
+    if response.status.as_deref() != Some("Complete") {
+        anyhow::bail!("remove profile did not complete");
+    }
+
+    println!("removed profile {profile_uuid}");
+    Ok(())
+}
+
+pub async fn uninstall_with_profile(bundle_id: &str) -> Result<()> {
+    let device = first_device().await?;
+
+    uninstall(bundle_id).await?;
+
+    let profiles = list_profiles(&device).await?;
+    for profile in profiles {
+        if profile.profile_type == "Configuration"
+            || profile.profile_name.contains("iPhone Developer")
+        {
+            remove_profile(&device, &profile.profile_uuid).await?;
+        }
+    }
 
     Ok(())
 }

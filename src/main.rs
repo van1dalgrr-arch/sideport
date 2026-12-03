@@ -48,6 +48,12 @@ async fn main() -> Result<()> {
                 .context("usage: sideport uninstall <bundle id>")?;
             device::uninstall(&bundle_id).await?;
         }
+        "uninstall-all" => {
+            let bundle_id = args
+                .next()
+                .context("usage: sideport uninstall-all <bundle id>")?;
+            device::uninstall_with_profile(&bundle_id).await?;
+        }
         "apps" => device::apps().await?,
         "devices" => device::list().await?,
 
