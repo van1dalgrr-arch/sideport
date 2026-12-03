@@ -40,8 +40,7 @@ fn max_certs_prompt() -> MaxCertsCallbackBox {
     Box::new(|certs: Vec<DevelopmentCertificate>| {
         Box::pin(async move {
             if let Some(cert) = certs.into_iter().next()
-                && let Some(serial) = cert.serial_number
-            {
+                && let Some(serial) = cert.serial_number {
                 println!(
                     "Revoking old certificate {} ({}) to free a signing slot",
                     cert.name.as_deref().unwrap_or("?"),
