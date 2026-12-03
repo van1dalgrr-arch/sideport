@@ -22,5 +22,8 @@ tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 zip = "9.5.1"
 
+[lib]
+crate-type = ["cdylib"]
+
 [dev-dependencies]
 zip = "9.5.1"
