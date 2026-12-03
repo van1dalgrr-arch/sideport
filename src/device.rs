@@ -18,10 +18,10 @@ struct ProfileListResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Profile {
-    profile_uuid: String,
-    profile_name: String,
+    pub profile_uuid: String,
+    pub profile_name: String,
     #[serde(rename = "ProfileType")]
-    profile_type: String,
+    pub profile_type: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -219,7 +219,7 @@ pub async fn open_service(device: &Device, name: &str) -> Result<Service> {
     Ok(Service::new(open_stream(device, name).await?))
 }
 
-async fn first_device() -> Result<Device> {
+pub async fn first_device() -> Result<Device> {
     let mut mux = Usbmux::connect().await?;
     let devices = mux.devices().await?;
 
@@ -242,7 +242,11 @@ struct InstallResponse {
 
 use crate::progress::{ProgressEvent, ProgressSender};
 
-async fn install_signed(device: &Device, path: &str, progress: Option<ProgressSender>) -> Result<()> {
+async fn install_signed(
+    device: &Device,
+    path: &str,
+    progress: Option<ProgressSender>,
+) -> Result<()> {
     let name = std::path::Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -275,7 +279,9 @@ async fn install_signed(device: &Device, path: &str, progress: Option<ProgressSe
 
         if let Some(error) = response.error {
             if let Some(tx) = &progress {
-                let _ = tx.send(ProgressEvent::Failed { error: error.clone() });
+                let _ = tx.send(ProgressEvent::Failed {
+                    error: error.clone(),
+                });
             }
             anyhow::bail!(
                 "install failed: {error}: {}",
@@ -300,7 +306,9 @@ async fn install_signed(device: &Device, path: &str, progress: Option<ProgressSe
     }
 
     if let Some(tx) = progress {
-        let _ = tx.send(ProgressEvent::Completed { message: "installed".to_string() });
+        let _ = tx.send(ProgressEvent::Completed {
+            message: "installed".to_string(),
+        });
     }
 
     Ok(())

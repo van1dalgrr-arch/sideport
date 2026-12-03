@@ -13,6 +13,7 @@ mod usbmux;
 mod watch;
 mod keychain;
 mod progress;
+mod auto_refresh;
 
 #[tokio::main()]
 async fn main() -> Result<()> {
@@ -24,7 +25,7 @@ async fn main() -> Result<()> {
         .context("usage: sideport <info|devices|apps|install|uninstall|login>")?;
 
     if cmd == "help" || cmd == "--help" || cmd == "-h" {
-        println!("usage: sideport <info|devices|apps|install|uninstall|login|watch>");
+        println!("usage: sideport <info|devices|apps|install|uninstall|uninstall-all|login|watch|refresh|check-signing|auto-refresh>");
         return Ok(());
     }
 
@@ -62,6 +63,17 @@ async fn main() -> Result<()> {
         "refresh" => {
             let path = args.next().context("usage: sideport refresh <file.ipa>")?;
             device::refresh(&path).await?;
+        }
+        "check-signing" => {
+            auto_refresh::check_signing().await?;
+        }
+        "auto-refresh" => {
+            let hours = args
+                .next()
+                .context("usage: sideport auto-refresh <hours>")?
+                .parse::<u64>()
+                .context("hours must be a number")?;
+            auto_refresh::run_auto_refresh(hours).await?;
         }
         _ => anyhow::bail!("unknown command: {cmd}. Run `sideport --help`."),
     }
